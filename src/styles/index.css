@@ -381,3 +381,83 @@ body {
 .matterport-ring svg {
   display: none !important;
 }
+
+/* ══ Dollhouse Mode ════════════════════════════════ */
+.dollhouse-container {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  background: #07070d;
+}
+
+.dollhouse-container canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* ── Dollhouse Labels ──────────────────────────────── */
+.dollhouse-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 51;
+}
+
+.dollhouse-label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  font-family: var(--disp);
+  font-weight: 600;
+  font-size: 0.78rem;
+  color: var(--txt);
+  background: var(--glass);
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  padding: 5px 14px;
+  white-space: nowrap;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+  transition: opacity 0.3s var(--ease);
+}
+
+/* ── Help Tooltip ──────────────────────────────────── */
+.dollhouse-help {
+  position: absolute;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 52;
+  font-family: var(--disp);
+  font-size: 0.78rem;
+  color: var(--txt-dim);
+  background: var(--glass2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 24px;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s var(--ease);
+}
+
+.dollhouse-help.visible {
+  opacity: 1;
+}
+
+/* ── Dollhouse Toggle Button Active State ──────────── */
+.icon-btn.active {
+  background: rgba(212, 168, 83, 0.18);
+  border-color: var(--gold);
+  color: var(--gold);
+  box-shadow: 0 0 16px var(--gold-glow);
+}
+
+.icon-btn.active:hover {
+  background: rgba(212, 168, 83, 0.28);
+}

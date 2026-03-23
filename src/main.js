@@ -1,6 +1,6 @@
 /**
  * Mustard — Virtual Hotel Tour
- * Powered by Photo Sphere Viewer + VirtualTourPlugin
+ * Powered by Photo Sphere Viewer + VirtualTourPlugin + DollhouseMode
  *
  * Flow:
  *   User uploads N equirectangular images
@@ -9,12 +9,14 @@
  *   → Navigation arrows appear at floor level inside each panorama
  *   → GalleryPlugin shows a bottom strip of all rooms
  *   → CompassPlugin shows orientation needle
+ *   → Dollhouse Mode: view all rooms as 3D spheres, drag to rearrange
  */
 
 import { Viewer } from '@photo-sphere-viewer/core';
 import { VirtualTourPlugin } from '@photo-sphere-viewer/virtual-tour-plugin';
 import { GalleryPlugin } from '@photo-sphere-viewer/gallery-plugin';
 import { CompassPlugin } from '@photo-sphere-viewer/compass-plugin';
+import DollhouseMode from './core/DollhouseMode.js';
 
 // PSV CSS
 import '@photo-sphere-viewer/core/index.css';
@@ -29,11 +31,15 @@ const fileInput = document.getElementById('file-input');
 const fileInputAdd = document.getElementById('file-input-add');
 const dropZone = document.getElementById('drop-zone');
 const roomLabel = document.getElementById('room-label');
+const dollhouseBtn = document.getElementById('dollhouse-btn');
+const dollhouseContainer = document.getElementById('dollhouse-container');
 
 // ─── State ───────────────────────────────────────────────────────
 let viewer = null;
 let tourPlugin = null;
+let dollhouse = null;
 let nodes = [];   // PSV node objects
+let currentMode = 'tour'; // 'tour' | 'dollhouse'
 
 // ─── Boot ────────────────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', () => {
@@ -46,6 +52,15 @@ window.addEventListener('DOMContentLoaded', () => {
         e.preventDefault();
         dropZone.classList.remove('dragover');
         handleFiles(e.dataTransfer.files);
+    });
+
+    // Dollhouse toggle
+    dollhouseBtn.addEventListener('click', () => {
+        if (currentMode === 'tour') {
+            switchToDollhouse();
+        } else {
+            switchToTour();
+        }
     });
 });
 
@@ -60,7 +75,7 @@ function handleFiles(files) {
         const name = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
         const url = URL.createObjectURL(file);
         const thumb = url; // reuse blob URL for thumbnail
-        return { id, name, panorama: url, thumbnail: thumb, links: [] };
+        return { id, name, panorama: url, thumbnail: thumb, links: [], _blobUrl: url };
     });
 
     nodes = [...nodes, ...newNodes];
@@ -73,6 +88,13 @@ function handleFiles(files) {
         tourPlugin.setNodes(nodes);
         tourPlugin.setCurrentNode(newNodes[0].id);
     }
+
+    // Add to dollhouse
+    newNodes.forEach(n => {
+        if (dollhouse) {
+            dollhouse.addSphere(n.id, n.name, n._blobUrl);
+        }
+    });
 }
 
 // ─── Auto-links (ring topology) ──────────────────────────────────
@@ -153,5 +175,62 @@ function initViewer() {
 
         // Set initial label
         roomLabel.textContent = nodes[0].name;
+
+        // Init dollhouse
+        initDollhouse();
     }, 50);
+}
+
+// ─── Dollhouse Init ─────────────────────────────────────────────
+function initDollhouse() {
+    dollhouse = new DollhouseMode(dollhouseContainer);
+
+    // Add all existing nodes
+    nodes.forEach(n => {
+        dollhouse.addSphere(n.id, n.name, n._blobUrl);
+    });
+
+    // When user clicks a sphere in dollhouse, switch to that room
+    dollhouse.onSphereClick = (nodeId) => {
+        switchToTour(nodeId);
+    };
+}
+
+// ─── Mode Switching ─────────────────────────────────────────────
+function switchToDollhouse() {
+    currentMode = 'dollhouse';
+    dollhouseBtn.classList.add('active');
+    roomLabel.textContent = 'Dollhouse View';
+
+    // Hide PSV viewer
+    const viewerEl = document.getElementById('viewer');
+    viewerEl.style.visibility = 'hidden';
+
+    // Show dollhouse
+    dollhouse.show();
+}
+
+function switchToTour(nodeId) {
+    currentMode = 'tour';
+    dollhouseBtn.classList.remove('active');
+
+    // Hide dollhouse
+    dollhouse.hide();
+
+    // Show PSV viewer
+    const viewerEl = document.getElementById('viewer');
+    viewerEl.style.visibility = 'visible';
+
+    // Navigate to the specific node if provided
+    if (nodeId && tourPlugin) {
+        tourPlugin.setCurrentNode(nodeId);
+    }
+
+    // Update room label
+    if (tourPlugin) {
+        const currentNode = nodes.find(n => n.id === (nodeId || nodes[0]?.id));
+        if (currentNode) {
+            roomLabel.textContent = currentNode.name || currentNode.id;
+        }
+    }
 }

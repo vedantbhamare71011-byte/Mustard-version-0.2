@@ -62,6 +62,9 @@
       <!-- PSV mounts here -->
       <div id="viewer"></div>
 
+      <!-- Dollhouse 3D view (hidden by default) -->
+      <div id="dollhouse-container" class="dollhouse-container hidden"></div>
+
       <!-- Top bar (above PSV) -->
       <header class="top-bar" id="top-bar">
         <div class="tb-left">
@@ -79,6 +82,12 @@
         </div>
 
         <div class="tb-right">
+          <button id="dollhouse-btn" class="icon-btn" title="Dollhouse View">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              <polyline points="9 22 9 12 15 12 15 22" />
+            </svg>
+          </button>
           <label class="icon-btn" title="Add more images">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
