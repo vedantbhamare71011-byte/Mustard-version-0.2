@@ -41,7 +41,7 @@ export default class DollhouseMode {
         this.controls.target.set(0, 0, 0);
 
         // ─── State ───────────────────────────────────────────
-        this.spheres = [];        // { id, name, mesh, label, position }
+        this.spheres = [];        // { id, name, mesh, label, position, markers[] }
         this.edges = [];          // line meshes
         this.textureLoader = new THREE.TextureLoader();
         this.raycaster = new THREE.Raycaster();
@@ -57,8 +57,16 @@ export default class DollhouseMode {
         this.pointerDownPos = new THREE.Vector2();
         this.visible = false;
 
+        // ─── Marker Mode State ────────────────────────────────
+        this.markerMode = false;
+        this.markerLine = null;         // THREE.Line from sphere center to cursor
+        this.activePlacementSphere = null; // sphere being targeted
+        this._markerIdCounter = 0;
+
         // Callbacks
         this.onSphereClick = null;
+        this.onMarkerPlaced = null;   // ({ sphereId, markerId, localPosition, worldPosition }) => {}
+        this.onMarkerClick = null;    // ({ sphereId, markerId, markerData }) => {}
 
         // ─── Lighting ────────────────────────────────────────
         const ambient = new THREE.AmbientLight(0xffffff, 0.6);
@@ -81,11 +89,22 @@ export default class DollhouseMode {
         this.labelContainer.className = 'dollhouse-labels';
         container.appendChild(this.labelContainer);
 
+        // ─── Marker label container ──────────────────────────
+        this.markerLabelContainer = document.createElement('div');
+        this.markerLabelContainer.className = 'dollhouse-labels';
+        container.appendChild(this.markerLabelContainer);
+
         // ─── Help tooltip ────────────────────────────────────
         this.helpTooltip = document.createElement('div');
         this.helpTooltip.className = 'dollhouse-help';
         this.helpTooltip.innerHTML = '🖱️ Drag spheres to rearrange &nbsp;·&nbsp; Click to enter &nbsp;·&nbsp; Shift+drag for height';
         container.appendChild(this.helpTooltip);
+
+        // ─── Marker mode tooltip ─────────────────────────────
+        this.markerTooltip = document.createElement('div');
+        this.markerTooltip.className = 'marker-mode-tooltip';
+        this.markerTooltip.innerHTML = '📍 Click on a sphere to place a marker · Press ESC or toggle button to exit';
+        container.appendChild(this.markerTooltip);
 
         // ─── Events ──────────────────────────────────────────
         this._onPointerDown = this._onPointerDown.bind(this);
@@ -177,6 +196,7 @@ export default class DollhouseMode {
             label,
             radius,
             position: mesh.position,
+            markers: [],  // { markerId, localPosition, label, linkUrl, imageUrl, notes, sprite, htmlLabel }
         };
         this.spheres.push(sphereData);
 
@@ -266,7 +286,268 @@ export default class DollhouseMode {
         this.visible = false;
         this.container.classList.add('hidden');
         this.helpTooltip.classList.remove('visible');
+        this.markerTooltip.classList.remove('visible');
+        if (this.markerMode) this.toggleMarkerMode(); // exit marker mode on hide
         this._stopLoop();
+    }
+
+    // ═══════════════════════════════════════════════════
+    //  MARKER MODE API
+    // ═══════════════════════════════════════════════════
+
+    toggleMarkerMode() {
+        this.markerMode = !this.markerMode;
+
+        if (this.markerMode) {
+            this.container.classList.add('marker-mode-cursor');
+            this.markerTooltip.classList.add('visible');
+            this.helpTooltip.classList.remove('visible');
+            // Disable orbit controls for cleaner placement
+            this.controls.enableRotate = true; // keep orbit for navigation
+        } else {
+            this.container.classList.remove('marker-mode-cursor');
+            this.markerTooltip.classList.remove('visible');
+            this._removeMarkerLine();
+            this.activePlacementSphere = null;
+        }
+
+        return this.markerMode;
+    }
+
+    getMarkers(sphereId) {
+        const sphere = this.spheres.find(s => s.id === sphereId);
+        if (!sphere) return [];
+        return sphere.markers.map(m => ({
+            markerId: m.markerId,
+            localPosition: { x: m.localPosition.x, y: m.localPosition.y, z: m.localPosition.z },
+            label: m.label,
+            linkUrl: m.linkUrl,
+            imageUrl: m.imageUrl,
+            notes: m.notes,
+        }));
+    }
+
+    getAllMarkers() {
+        const all = [];
+        this.spheres.forEach(s => {
+            s.markers.forEach(m => {
+                all.push({
+                    sphereId: s.id,
+                    sphereName: s.name,
+                    markerId: m.markerId,
+                    localPosition: { x: m.localPosition.x, y: m.localPosition.y, z: m.localPosition.z },
+                    label: m.label,
+                    linkUrl: m.linkUrl,
+                    imageUrl: m.imageUrl,
+                    notes: m.notes,
+                });
+            });
+        });
+        return all;
+    }
+
+    updateMarker(sphereId, markerId, data) {
+        const sphere = this.spheres.find(s => s.id === sphereId);
+        if (!sphere) return;
+        const marker = sphere.markers.find(m => m.markerId === markerId);
+        if (!marker) return;
+
+        if (data.label !== undefined) marker.label = data.label;
+        if (data.linkUrl !== undefined) marker.linkUrl = data.linkUrl;
+        if (data.imageUrl !== undefined) marker.imageUrl = data.imageUrl;
+        if (data.notes !== undefined) marker.notes = data.notes;
+
+        // Update the HTML label
+        if (marker.htmlLabel) {
+            marker.htmlLabel.textContent = marker.label || '📍';
+        }
+    }
+
+    removeMarker(sphereId, markerId) {
+        const sphere = this.spheres.find(s => s.id === sphereId);
+        if (!sphere) return;
+        const idx = sphere.markers.findIndex(m => m.markerId === markerId);
+        if (idx === -1) return;
+
+        const marker = sphere.markers[idx];
+        // Remove 3D sprite
+        if (marker.sprite) {
+            this.scene.remove(marker.sprite);
+            marker.sprite.material.map?.dispose();
+            marker.sprite.material.dispose();
+        }
+        // Remove HTML label
+        if (marker.htmlLabel) {
+            marker.htmlLabel.remove();
+        }
+        sphere.markers.splice(idx, 1);
+    }
+
+    /**
+     * Add a marker directly with a pre-computed local position.
+     * Called when the user places a marker from the PSV panoramic view.
+     * @param {string} sphereId
+     * @param {string} markerId - pre-generated unique ID
+     * @param {{x,y,z}} localPosition - offset from sphere center
+     */
+    addMarkerDirect(sphereId, markerId, localPosition) {
+        const sphere = this.spheres.find(s => s.id === sphereId);
+        if (!sphere) return null;
+
+        // Store as a THREE.Vector3-compatible object
+        const localVec = new THREE.Vector3(localPosition.x, localPosition.y, localPosition.z);
+
+        // World position for sprite placement
+        const worldVec = sphere.position.clone().add(localVec);
+
+        const sprite = this._createMarkerSprite(worldVec);
+        const htmlLabel = this._createMarkerLabel('📍');
+
+        const markerData = {
+            markerId,
+            localPosition: localVec,
+            label: '',
+            linkUrl: '',
+            imageUrl: '',
+            notes: '',
+            sprite,
+            htmlLabel,
+        };
+
+        sprite.userData.markerId = markerId;
+        sprite.userData.sphereId = sphereId;
+
+        sphere.markers.push(markerData);
+
+        // Entrance pop animation
+        sprite.scale.set(0, 0, 1);
+        gsap.to(sprite.scale, { x: 80, y: 80, duration: 0.4, ease: 'back.out(1.6)' });
+
+        return markerData;
+    }
+
+    // ─── Marker Internals ─────────────────────────────────
+
+    _createMarkerSprite(worldPosition) {
+        // Create a diamond/pin marker using canvas
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+
+        // Diamond shape
+        ctx.save();
+        ctx.translate(size / 2, size / 2);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = 'rgba(212, 168, 83, 0.9)';
+        ctx.fillRect(-20, -20, 40, 40);
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(-20, -20, 40, 40);
+        ctx.restore();
+
+        // Center dot
+        ctx.beginPath();
+        ctx.arc(size / 2, size / 2, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#0a0a0f';
+        ctx.fill();
+
+        const texture = new THREE.CanvasTexture(canvas);
+        const material = new THREE.SpriteMaterial({
+            map: texture,
+            transparent: true,
+            depthTest: false,
+            depthWrite: false,
+            sizeAttenuation: true,
+        });
+
+        const sprite = new THREE.Sprite(material);
+        sprite.position.copy(worldPosition);
+        sprite.scale.set(80, 80, 1);
+        sprite.userData = { type: 'marker-sprite' };
+        this.scene.add(sprite);
+
+        return sprite;
+    }
+
+    _createMarkerLabel(text) {
+        const label = document.createElement('div');
+        label.className = 'marker-label-3d';
+        label.textContent = text || '📍';
+        this.markerLabelContainer.appendChild(label);
+        return label;
+    }
+
+    _drawMarkerLine(fromPos, toPos) {
+        this._removeMarkerLine();
+
+        const points = [fromPos.clone(), toPos.clone()];
+        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+        const material = new THREE.LineBasicMaterial({
+            color: 0xd4a853,
+            transparent: true,
+            opacity: 0.8,
+            linewidth: 2,
+        });
+        this.markerLine = new THREE.Line(geometry, material);
+        this.scene.add(this.markerLine);
+    }
+
+    _removeMarkerLine() {
+        if (this.markerLine) {
+            this.scene.remove(this.markerLine);
+            this.markerLine.geometry.dispose();
+            this.markerLine.material.dispose();
+            this.markerLine = null;
+        }
+    }
+
+    _placeMarker(sphereData, intersectionPoint) {
+        // Calculate local position relative to sphere center
+        const localPosition = intersectionPoint.clone().sub(sphereData.position);
+        const worldPosition = intersectionPoint.clone();
+
+        const markerId = 'marker_' + (++this._markerIdCounter) + '_' + Date.now();
+
+        // Create 3D visualization
+        const sprite = this._createMarkerSprite(worldPosition);
+        const htmlLabel = this._createMarkerLabel('📍');
+
+        const markerData = {
+            markerId,
+            localPosition,
+            label: '',
+            linkUrl: '',
+            imageUrl: '',
+            notes: '',
+            sprite,
+            htmlLabel,
+        };
+
+        sprite.userData.markerId = markerId;
+        sprite.userData.sphereId = sphereData.id;
+
+        sphereData.markers.push(markerData);
+
+        // Entrance animation
+        sprite.scale.set(0, 0, 1);
+        gsap.to(sprite.scale, { x: 80, y: 80, duration: 0.4, ease: 'back.out(1.6)' });
+
+        // Remove the placement line
+        this._removeMarkerLine();
+
+        // Fire callback
+        if (this.onMarkerPlaced) {
+            this.onMarkerPlaced({
+                sphereId: sphereData.id,
+                markerId,
+                localPosition: { x: localPosition.x, y: localPosition.y, z: localPosition.z },
+                worldPosition: { x: worldPosition.x, y: worldPosition.y, z: worldPosition.z },
+            });
+        }
+
+        return markerData;
     }
 
     // ═══════════════════════════════════════════════════
@@ -366,6 +647,51 @@ export default class DollhouseMode {
         this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
         this.raycaster.setFromCamera(this.mouse, this.camera);
+
+        // ─── Marker Mode: handle placement & marker clicks ──
+        if (this.markerMode) {
+            // First check if user clicked on an existing marker sprite
+            const allMarkerSprites = [];
+            this.spheres.forEach(s => {
+                s.markers.forEach(m => {
+                    if (m.sprite) allMarkerSprites.push(m.sprite);
+                });
+            });
+            const markerHits = this.raycaster.intersectObjects(allMarkerSprites);
+            if (markerHits.length > 0) {
+                const hitSprite = markerHits[0].object;
+                const sphereData = this.spheres.find(s => s.id === hitSprite.userData.sphereId);
+                const markerData = sphereData?.markers.find(m => m.markerId === hitSprite.userData.markerId);
+                if (markerData && this.onMarkerClick) {
+                    this.onMarkerClick({
+                        sphereId: hitSprite.userData.sphereId,
+                        markerId: markerData.markerId,
+                        markerData: {
+                            localPosition: { x: markerData.localPosition.x, y: markerData.localPosition.y, z: markerData.localPosition.z },
+                            label: markerData.label,
+                            linkUrl: markerData.linkUrl,
+                            imageUrl: markerData.imageUrl,
+                            notes: markerData.notes,
+                        },
+                    });
+                }
+                return; // don't continue with sphere placement
+            }
+
+            // Raycast against sphere meshes for placement
+            const meshes = this.spheres.map(s => s.mesh);
+            const sphereHits = this.raycaster.intersectObjects(meshes);
+            if (sphereHits.length > 0) {
+                const hitMesh = sphereHits[0].object;
+                const sphereData = this.spheres.find(s => s.id === hitMesh.userData.id);
+                if (sphereData) {
+                    this._placeMarker(sphereData, sphereHits[0].point);
+                }
+            }
+            return; // don't fall through to drag logic
+        }
+
+        // ─── Normal Mode: drag/click ────────────────────────
         const meshes = this.spheres.map(s => s.mesh);
         const intersects = this.raycaster.intersectObjects(meshes);
 
@@ -408,6 +734,30 @@ export default class DollhouseMode {
         this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
         this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
+        // ─── Marker Mode: draw placement line ───────────────
+        if (this.markerMode) {
+            this.raycaster.setFromCamera(this.mouse, this.camera);
+            const meshes = this.spheres.map(s => s.mesh);
+            const intersects = this.raycaster.intersectObjects(meshes);
+
+            if (intersects.length > 0) {
+                const hitMesh = intersects[0].object;
+                const sphereData = this.spheres.find(s => s.id === hitMesh.userData.id);
+                if (sphereData) {
+                    this.activePlacementSphere = sphereData;
+                    // Draw line from sphere center to intersection point
+                    this._drawMarkerLine(sphereData.position, intersects[0].point);
+                    this.renderer.domElement.style.cursor = 'crosshair';
+                }
+            } else {
+                this._removeMarkerLine();
+                this.activePlacementSphere = null;
+                this.renderer.domElement.style.cursor = 'crosshair';
+            }
+            return;
+        }
+
+        // ─── Normal drag mode ───────────────────────────────
         if (this.isDragging && this.dragTarget) {
             this.raycaster.setFromCamera(this.mouse, this.camera);
 
@@ -474,6 +824,11 @@ export default class DollhouseMode {
 
     _onKeyDown(event) {
         if (event.key === 'Shift') this.isShiftDown = true;
+        if (event.key === 'Escape' && this.markerMode) {
+            this.toggleMarkerMode();
+            // Also notify external code to update button state
+            if (this.onMarkerModeChanged) this.onMarkerModeChanged(false);
+        }
     }
 
     _onKeyUp(event) {
@@ -490,6 +845,31 @@ export default class DollhouseMode {
     }
 
     // ─── Labels ──────────────────────────────────────────
+
+    _updateMarkerLabels() {
+        const w = this.renderer.domElement.clientWidth;
+        const h = this.renderer.domElement.clientHeight;
+
+        this.spheres.forEach(s => {
+            s.markers.forEach(m => {
+                if (!m.htmlLabel) return;
+                const worldPos = s.position.clone().add(m.localPosition);
+                worldPos.y += 50; // offset above marker
+                worldPos.project(this.camera);
+
+                const x = (worldPos.x * 0.5 + 0.5) * w;
+                const y = (-worldPos.y * 0.5 + 0.5) * h;
+
+                if (worldPos.z > 1) {
+                    m.htmlLabel.style.display = 'none';
+                } else {
+                    m.htmlLabel.style.display = 'block';
+                    m.htmlLabel.style.left = x + 'px';
+                    m.htmlLabel.style.top = y + 'px';
+                }
+            });
+        });
+    }
 
     _updateLabels() {
         const w = this.renderer.domElement.clientWidth;
@@ -544,6 +924,16 @@ export default class DollhouseMode {
 
             // Pulsing ring glow
             s.ring.material.opacity = 0.2 + 0.1 * Math.sin(time * 1.5 + i);
+
+            // Update marker positions (local → world) so they follow sphere drags
+            s.markers.forEach(m => {
+                if (m.sprite) {
+                    m.sprite.position.copy(s.position).add(m.localPosition);
+                    // Gentle pulse
+                    const pulse = 1 + 0.06 * Math.sin(time * 2 + m.markerId.length);
+                    m.sprite.scale.set(80 * pulse, 80 * pulse, 1);
+                }
+            });
         });
 
         // Dust drift
@@ -553,11 +943,13 @@ export default class DollhouseMode {
 
         this.controls.update();
         this._updateLabels();
+        this._updateMarkerLabels();
         this.renderer.render(this.scene, this.camera);
     }
 
     dispose() {
         this._stopLoop();
+        this._removeMarkerLine();
         this.renderer.domElement.removeEventListener('pointerdown', this._onPointerDown);
         this.renderer.domElement.removeEventListener('pointermove', this._onPointerMove);
         this.renderer.domElement.removeEventListener('pointerup', this._onPointerUp);
@@ -573,6 +965,15 @@ export default class DollhouseMode {
             s.ring.geometry.dispose();
             s.ring.material.dispose();
             s.label.remove();
+            // Dispose markers
+            s.markers.forEach(m => {
+                if (m.sprite) {
+                    this.scene.remove(m.sprite);
+                    m.sprite.material.map?.dispose();
+                    m.sprite.material.dispose();
+                }
+                if (m.htmlLabel) m.htmlLabel.remove();
+            });
         });
         this.edges.forEach(e => {
             this.scene.remove(e);
@@ -582,6 +983,8 @@ export default class DollhouseMode {
 
         this.renderer.dispose();
         this.labelContainer.remove();
+        this.markerLabelContainer.remove();
         this.helpTooltip.remove();
+        this.markerTooltip.remove();
     }
 }

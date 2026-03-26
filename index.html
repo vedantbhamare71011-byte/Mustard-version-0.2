@@ -88,6 +88,13 @@
               <polyline points="9 22 9 12 15 12 15 22" />
             </svg>
           </button>
+          <!-- Place Marker button: visible in tour/panoramic view only, shown by JS after viewer init -->
+          <button id="marker-mode-btn" class="icon-btn marker-mode-btn hidden" title="Place Marker (click anywhere in the 360° view)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+          </button>
           <label class="icon-btn" title="Add more images">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -100,6 +107,9 @@
       </header>
 
     </div>
+
+    <!-- Marker Popup Container -->
+    <div id="marker-popup-container"></div>
 
   </div>
   <script type="module" src="/src/main.js"></script>
